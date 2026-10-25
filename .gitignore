@@ -1,0 +1,31 @@
+# Build output and local release staging
+bin/
+obj/
+artifacts/
+dist/
+*.dll
+*.pdb
+*.mdb
+*.zip
+
+# IDE state
+.vs/
+.vscode/
+.idea/
+*.user
+*.suo
+
+# Local game data, configuration, and logs
+BepInEx/
+Silverpine_Data/
+saves/
+*.cfg
+*.log
+*.dmp
+.env
+.env.*
+
+# Operating-system metadata
+.DS_Store
+Thumbs.db
+Desktop.ini
