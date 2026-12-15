@@ -10,6 +10,7 @@
   <ItemGroup>
     <Compile Include="..\ResumeStore.cs" Link="ResumeStore.cs" />
     <Compile Include="..\ResumeController.cs" Link="ResumeController.cs" />
+    <Compile Include="..\HistoryFingerprint.cs" Link="HistoryFingerprint.cs" />
     <Reference Include="Mono.Cecil"><HintPath>$(SilverpineGameDir)\BepInEx\core\Mono.Cecil.dll</HintPath></Reference>
     <Reference Include="Newtonsoft.Json"><HintPath>$(SilverpineGameDir)\BepInEx\plugins\ModdingTools\Newtonsoft.Json.dll</HintPath></Reference>
   </ItemGroup>

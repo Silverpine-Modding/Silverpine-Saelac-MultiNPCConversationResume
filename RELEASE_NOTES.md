@@ -1,26 +1,24 @@
-# Multi-NPC Conversation Resume v1.0.0
+# Multi-NPC Conversation Resume 1.0.1
 
-Initial release for Silverpine 1.7.3 by **Saelac and ChatGPT**.
+For Silverpine 1.7.3 by **Saelac and ChatGPT**.
 
-Leave a group conversation and return to the same NPCs to reopen the last response without generating a new greeting. The plugin restores the last speaker and the queued next turn, including returning control to the player when **Interrupt** was used before leaving.
+## Changes
 
-- Matches the native one-on-one **10-world-turn** window and departure checks by default. The turn window is configurable.
-- Matches participants regardless of selection order or which NPC is clicked.
-- Preserves closed-conversation records across save/load using Modding Tools.
-- Uses normal group dialogue controls, vendor actions, and custom portrait loading without replaying the old response's NPC actions.
-- Starts a fresh scene when the group or its history changes, a member has another conversation, an explicit opening is supplied, or the resume window expires.
-- Leaves one-on-one dialogue behavior unchanged.
+- Saving now drops a group's record if any participant's history was cleared, compressed or edited. The same checks apply when reopening a conversation.
+- New companion records contain only resume metadata and fingerprints. Silverpine keeps the dialogue and translations. Valid version 1.0.0 records migrate on load and are rewritten on the next successful save.
+- Reopening preserves the current scene for next-speaker selection. Older trailing markers are moved before the last response.
+- Restored responses use the game's own formatting once. Interrupt restores the player's turn, and participant notices, unfinished turns and scripted encounters no longer qualify as ordinary replies.
+- Failed custom portrait loads release partially claimed assets. Temporary NPC adapters cannot reuse a registered NPC's record.
+- Empty saves skip all NPCs. Unmatched groups skip history hashing. Hashing uses a bounded reusable buffer, and saving checks only recorded groups. Full validation adds CPU work when a valid group is saved.
 
 ## Install
 
-Requires **BepInEx 5** and [**Modding Tools 1.10.2 or newer**](https://github.com/Silverpine-Modding/Silverpine-Saelac-Modding-Tools/releases/latest), including its bundled Newtonsoft.Json DLL.
+Requires BepInEx 5 and [Modding Tools 1.10.2 or newer](https://github.com/Silverpine-Modding/Silverpine-Saelac-Modding-Tools/releases/latest), including its bundled Newtonsoft.Json DLL.
 
-Extract `MultiNPCConversationResume-1.0.0.zip` into the Silverpine game directory, keeping the included `BepInEx/plugins` folder structure, then restart the game. The first conversation after installation establishes a resume record.
+Extract `MultiNPCConversationResume-1.0.1.zip` into the Silverpine game directory and restart the game. Replace the previous DLL in the same folder. Settings and the default ten-turn window are unchanged.
 
-Settings are created at `BepInEx/config/Saelac.Silverpine.MultiNPCConversationResume.cfg`. Save records use the matching save's `.moddingtools` companion file; keep it alongside the save when copying saves.
-
-If using Conversation Observer, use **Interrupt** to rejoin before leaving to retain resume behavior. Closing while **Step Away** is active starts a fresh scene on return.
+Keep each save with its matching `.moddingtools` companion. A successful save updates that slot. Existing backups and other slots retain their own data. Older plugin versions cannot read the new record format.
 
 ## Validation
 
-Release build passes with zero warnings and zero errors. All **116 automated checks** pass, covering resume eligibility, native bookkeeping, next-speaker handling, persistence, failure rollback, and installed binary contracts. Controller tests use game doubles; **in-game playtesting has not been performed**.
+The Release build passed with no warnings or errors. All 198 automated checks and 28 isolated Unity checks passed. The Unity run used Silverpine's native NPC serialization, dialogue callbacks and Modding Tools 1.15.0 with fixed model and translation responses. It covered migration from the released 1.0.0 DLL, repeated reopening, Continue, Interrupt, player input, Step Away and companion cleanup. It did not use a live model or a personal save.

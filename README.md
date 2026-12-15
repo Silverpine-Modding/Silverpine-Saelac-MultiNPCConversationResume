@@ -1,4 +1,4 @@
-# Multi-NPC Conversation Resume
+# Multi-NPC Conversation Resume 1.0.1
 
 A BepInEx plugin for Silverpine 1.7.3 by **Saelac and ChatGPT**.
 
@@ -19,9 +19,9 @@ Copy the `MultiNPCConversationResume` folder into `BepInEx/plugins`, then start 
 2. Choose **Leave**.
 3. Talk again and select the same NPCs. The order of the participants and which NPC you click do not matter.
 
-The first group conversation after installing the plugin establishes a resume record. Existing saves work normally; older conversations without a record start a new scene once.
+The first completed group conversation after installation establishes a resume record. Version 1.0.1 reads existing 1.0.0 records. Older conversations without a record start a new scene once.
 
-By default, every participant must have talked to you fewer than **10 world turns** ago and must not have registered your departure. These are the native one-on-one eligibility rules adapted to a group. Closing the window is different from leaving the NPCs' sight. Reopening does not extend the timer.
+By default, fewer than **10 world turns** must have passed since each participant's recorded conversation time. Closing the window is different from leaving the NPCs' sight. Once any participant registers your departure, the group starts fresh. Reopening does not extend the timer.
 
 A changed group, intervening conversation involving one of its members, edited/cleared history, explicit scripted opening, changed dialogue language, or forced new scene uses the game's normal conversation startup. Conversations involving unrelated NPCs do not discard a group's record. One-on-one dialogue remains native.
 
@@ -40,7 +40,11 @@ Created on first launch in `BepInEx/config/Saelac.Silverpine.MultiNPCConversatio
 
 ## Save support
 
-Closed conversation records are stored through Modding Tools in the save's `.moddingtools` companion file. Keep that file with its matching save when copying saves. The native save format is unchanged. New games and saves without resume records start with an empty cache. Records are checked against each NPC's identity, history, and native conversation state before use.
+Silverpine saves each NPC's own conversation history and last translation. Reopening uses the lines already present in those histories and keeps the current scene available to the next-speaker prompt. The plugin cannot recover dialogue the game has cleared.
+
+Modding Tools stores a small record for each eligible closed group in the save's `.moddingtools` companion file. It contains identities, names, turn numbers, language, speaker order and fingerprints of the saved histories and translation. Version 1.0.1 writes no dialogue text. Keep the companion with its matching save when copying saves.
+
+The plugin checks the records again when you save. Clearing, compressing or editing any member's saved history, changing language, or exceeding the turn window removes that group's record from the newly written companion. Disabling the plugin in its settings and saving clears all its records for that slot. An empty list can remain under the plugin's key. Other save slots and backups keep their own data, including any text saved by version 1.0.0. Modding Tools can preserve unreadable or unavailable plugin data for recovery, so uninstalling alone does not erase records.
 
 ## Build and validation
 
@@ -60,4 +64,4 @@ dotnet build MultiNPCConversationResume.csproj -c Release -p:SilverpineGameDir="
 dotnet run --project Tests/Tests.csproj -c Release -p:SilverpineGameDir="C:\Games\Silverpine" -- "C:\Games\Silverpine"
 ```
 
-Automated checks exercise the actual resume controller and store with game doubles, plus reflection/patch contracts against the installed Silverpine and Modding Tools binaries. They do not replace an in-game playtest. See `Tests/README.md` for the manual checks.
+Automated checks exercise the resume controller and store with game doubles and verify hook signatures against the installed Silverpine and Modding Tools binaries. See `Tests/README.md` for benchmarks and manual checks.

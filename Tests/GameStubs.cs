@@ -47,8 +47,16 @@ namespace UnityEngine
 
 public enum Direction { Down, Left, Up }
 public enum NPCName { Alice = 1, Bob, Cara, Dan, Eve }
-public enum SpeakerType { Player, NPC, System, NewDialogMarker, TemporarySystem, BecomePermanentSystemOnClear }
-public enum Language { English, Spanish }
+public enum SpeakerType { Player, NPC, System, TemporarySystem, BecomePermanentSystemOnClear, NewDialogMarker }
+public enum Language { English, Spanish = 4 }
+public interface IHappeningRoutineArgument { bool TryGetHappeningString(out string s); }
+public class NPCRoutineExecutor : IHappeningRoutineArgument
+{
+    public NPCRoutineExecutor currentRoutine => this;
+    public bool HasEvent;
+    public T? GetRoutineArgument<T>() where T : class => this as T;
+    public bool TryGetHappeningString(out string s) { s = "Event"; return HasEvent; }
+}
 public class EntityMover
 {
     public Direction currentVisualDirection = Direction.Down;
@@ -77,8 +85,12 @@ public class SettingsUI
 public class DialogBox
 {
     public static DialogBox Instance = new();
-    private bool isNPCDIalog = true, endDialogQueued;
-    public bool isOpen;
+    private bool isNPCDIalog = true;
+    public bool isOpen = true, endDialogQueued, isAnimatingText;
+    public string Label = "Talk";
+    public bool AllowEnd = true;
+    public bool IsEndDialogAllowed(NeuralNPC npc) => AllowEnd;
+    public void DisplayLoading(string reason, bool accessedFromInsideDialogBox) => Label = "Talk";
 }
 public class NeuralNPC
 {
@@ -90,6 +102,9 @@ public class NeuralNPC
         public List<string> usedNPCActions = new();
     }
     public static Dictionary<NPCName, NeuralNPC> neuralNPCs = new();
+    public static bool npcFunctionsBeingInvoked;
+    public static string MakeGoldIcon(string text) => text.Replace("2 gold", "<coin>2</coin>");
+    private string lastTranslation = "";
     public static NeuralNPC currentActiveDialogNeuralNPC = null!;
     public static List<NeuralNPC> initialMultiDialogParticipants = null!, multiDialogParticipants = null!;
     public NPCName npcName;
@@ -112,7 +127,8 @@ public class NeuralNPC
     public static string DisplayedText = "";
     public static bool ThrowOnDisplay;
     public int ReleaseCalls;
-    public T GetComponent<T>() where T : class => (Mover as T)!;
+    public NPCRoutineExecutor Executor = new();
+    public T GetComponent<T>() where T : class => (Mover as T ?? Executor as T)!;
     public string GetFinalName() => Name;
     public bool IsCustomNPC() => true;
     public void ReleaseLargeAssets() { ReleaseCalls++; dialogSprite = null; expressionSprites = null; dialogNudeSprite = null; }
@@ -121,6 +137,8 @@ public class NeuralNPC
         if (ThrowOnDisplay) throw new InvalidOperationException("Simulated native display failure");
         DisplayCalls++; DisplayedSpeaker = speaker; NextSpeaker = nextSpeaker; DisplayedText = text;
         DialogBox.Instance.isOpen = true;
+        if (nextSpeaker != null) DialogBox.Instance.Label = "Continue";
+        ResumeController.RememberDisplay(speaker, nextSpeaker, text);
     }
 }
 public static class DialogElementListExtensions
@@ -143,8 +161,14 @@ public class CustomContentDefinition_PlayerCharacter
     public class Assets { public UnityEngine.Sprite dialogSprite = new(); public List<UnityEngine.Sprite> expressionSprites = new(); }
     public Assets assets = new();
     public UnityEngine.Sprite? dialogNudeSprite = new();
-    public int ClaimCalls;
-    public void ClaimLargeAssets(UnityEngine.GameObject owner) => ClaimCalls++;
+    public int ClaimCalls, ReleaseCalls;
+    public bool ThrowOnClaim;
+    public void ClaimLargeAssets(UnityEngine.GameObject owner)
+    {
+        ClaimCalls++;
+        if (ThrowOnClaim) throw new IOException("Missing SILC archive");
+    }
+    public void ReleaseLargeAssets(UnityEngine.GameObject owner) => ReleaseCalls++;
 }
 namespace ConversationObserver
 {

@@ -1,102 +1,145 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
-using System.Linq;
+using System.Security.Cryptography;
+using System.Text;
 using Newtonsoft.Json;
+using Newtonsoft.Json.Linq;
 
 namespace MultiNPCConversationResume;
 
 internal sealed class MemberRecord
 {
-    public int Id;
-    public string Name = "";
-    public string HistoryHash = "";
-    public int LastTalkTurn;
+    [JsonRequired] public int Id;
+    [JsonRequired] public string Name = "";
+    [JsonRequired] public string HistoryHash = "";
+    [JsonRequired] public int LastTalkTurn;
 }
 
 internal sealed class ResumeRecord
 {
-    public List<MemberRecord> Members = new();
-    public int Speaker;
+    [JsonRequired] public List<MemberRecord> Members = new();
+    [JsonRequired] public int Speaker;
     public int? NextSpeaker;
-    public string RawText = "";
-    public string DisplayText = "";
-    public string PlayerName = "";
-    public int Language;
-}
+    [JsonRequired] public string PlayerName = "";
+    [JsonRequired] public int Language;
+    // The original line is covered by HistoryHash. Translations are stored separately by Silverpine.
+    public string? TranslationHash;
 
-internal sealed class MemberStatus
-{
-    internal MemberRecord Record = new();
-    internal bool MetBefore, WasMulti, PlayerLeft, ForceNew;
-    internal string LastSpeech = "";
-    internal bool LastSpeechWasNpc;
+    internal static string HashTranslation(string text)
+    {
+        using var hash = SHA256.Create();
+        return Convert.ToBase64String(hash.ComputeHash(Encoding.UTF8.GetBytes(text)));
+    }
 }
 
 internal sealed class ResumeStore
 {
     private readonly List<ResumeRecord> records = new();
+    // One conversation per member. A lookup never needs to read unrelated histories.
+    private readonly Dictionary<int, ResumeRecord> byMember = new();
+    internal bool Empty => records.Count == 0;
+    internal ResumeRecord? Find(int id) => byMember.TryGetValue(id, out var record) ? record : null;
 
-    internal void Clear() => records.Clear();
-
-    internal void Forget(IEnumerable<int> members)
+    internal void Clear()
     {
-        var ids = new HashSet<int>(members);
-        records.RemoveAll(r => r.Members.Any(m => ids.Contains(m.Id)));
+        records.Clear();
+        byMember.Clear();
+    }
+
+    internal void Forget(int id)
+    {
+        if (byMember.TryGetValue(id, out var record))
+        {
+            records.Remove(record);
+            Unindex(record);
+        }
+    }
+
+    private void Unindex(ResumeRecord record)
+    {
+        foreach (var member in record.Members) byMember.Remove(member.Id);
+    }
+
+    internal void Prune(Predicate<ResumeRecord> keep)
+    {
+        for (int i = records.Count - 1; i >= 0; --i)
+        {
+            if (keep(records[i])) continue;
+            Unindex(records[i]);
+            records.RemoveAt(i);
+        }
     }
 
     internal void Remember(ResumeRecord record)
     {
-        Validate(record);
-        Forget(record.Members.Select(m => m.Id));
+        Validate(record, new HashSet<int>());
+        foreach (var member in record.Members) Forget(member.Id);
+        Add(record);
+    }
+
+    private void Add(ResumeRecord record)
+    {
         records.Add(record);
+        foreach (var member in record.Members) byMember.Add(member.Id, record);
     }
 
-    internal ResumeRecord? Find(IReadOnlyList<MemberStatus> members, int turn, int window, string player, int language)
-    {
-        if (members.Count < 2 || members.Select(m => m.Record.Id).Distinct().Count() != members.Count) return null;
-        return records.FirstOrDefault(r => Matches(r, members, turn, window, player, language));
-    }
+    internal string Capture() => Empty ? "[]" : JsonConvert.SerializeObject(records);
 
-    internal static bool Matches(ResumeRecord r, IReadOnlyList<MemberStatus> members, int turn, int window, string player, int language)
+    internal static string Migrate(int version, string payload)
     {
-        if (r.PlayerName != player || r.Language != language || r.Members.Count != members.Count) return false;
-        foreach (var member in members)
+        if (version != 1) throw new InvalidDataException("Unsupported conversation record version.");
+        var groups = JArray.Parse(payload);
+        foreach (JObject group in groups)
         {
-            var saved = r.Members.FirstOrDefault(m => m.Id == member.Record.Id);
-            long elapsed = (long)turn - member.Record.LastTalkTurn;
-            if (saved == null || saved.Name != member.Record.Name || saved.HistoryHash != member.Record.HistoryHash ||
-                saved.LastTalkTurn != member.Record.LastTalkTurn || !member.MetBefore || !member.WasMulti ||
-                member.PlayerLeft || member.ForceNew || elapsed < 0 || elapsed >= window ||
-                !member.LastSpeechWasNpc || member.LastSpeech != r.RawText) return false;
+            var raw = (string?)group["RawText"];
+            var display = (string?)group["DisplayText"];
+            if (string.IsNullOrEmpty(raw) || string.IsNullOrEmpty(display) || !(group["Members"] is JArray members))
+                throw new InvalidDataException("Missing legacy dialogue.");
+            // v1 captured the argument *after* Silverpine formatted the speaker and coins.
+            // Repeated reopens could wrap the same name in several layers of font tags.
+            foreach (var member in members)
+            {
+                if ((int?)member["Id"] != (int?)group["Speaker"]) continue;
+                string label = (string?)member["Name"] + ":";
+                string formatted = "<font=\"CinzelDecorative-Regular SDF\">" + label + "</font>";
+                for (int depth = 0; depth < 32 && display!.Contains(formatted); ++depth)
+                    display = display.Replace(formatted, label);
+                break;
+            }
+            group.Remove("RawText");
+            group.Remove("DisplayText");
+            group["TranslationHash"] = raw == display || NeuralNPC.MakeGoldIcon(raw!) == display
+                ? null : ResumeRecord.HashTranslation(display!);
         }
-        return true;
+        return groups.ToString(Formatting.None);
     }
-
-    internal string Capture() => JsonConvert.SerializeObject(records);
 
     internal void Restore(string json)
     {
-        var restored = JsonConvert.DeserializeObject<List<ResumeRecord>>(json) ?? throw new InvalidDataException("Missing conversation records.");
-        if (restored.Count > 4096) throw new InvalidDataException("Too many conversation records.");
+        List<ResumeRecord>? restored;
+        try { restored = JsonConvert.DeserializeObject<List<ResumeRecord>>(json); }
+        catch (JsonException ex) { throw new InvalidDataException("Invalid conversation records.", ex); }
+        if (restored == null || restored.Count > 4096) throw new InvalidDataException("Invalid conversation list.");
         var seen = new HashSet<int>();
-        foreach (var record in restored)
-        {
-            Validate(record);
-            if (record.Members.Any(m => !seen.Add(m.Id))) throw new InvalidDataException("Overlapping conversation records.");
-        }
-        records.Clear();
-        records.AddRange(restored);
+        foreach (var record in restored) Validate(record, seen);
+        Clear();
+        foreach (var record in restored) Add(record);
     }
 
-    private static void Validate(ResumeRecord record)
+    private static void Validate(ResumeRecord record, HashSet<int> seen)
     {
-        if (record == null || record.Members == null || record.Members.Count < 2 || record.Members.Count > 4096 ||
-            record.Members.Any(m => m == null || string.IsNullOrEmpty(m.Name) || string.IsNullOrEmpty(m.HistoryHash)) ||
-            record.Members.Select(m => m.Id).Distinct().Count() != record.Members.Count ||
-            !record.Members.Any(m => m.Id == record.Speaker) ||
-            (record.NextSpeaker.HasValue && !record.Members.Any(m => m.Id == record.NextSpeaker.Value)) ||
-            string.IsNullOrEmpty(record.RawText) || string.IsNullOrEmpty(record.DisplayText) || record.PlayerName == null)
+        if (record?.Members == null || record.Members.Count < 2 || record.Members.Count > 4096 ||
+            record.PlayerName == null || (record.TranslationHash != null && record.TranslationHash.Length != 44))
             throw new InvalidDataException("Invalid conversation resume record.");
+        bool speaker = false, next = !record.NextSpeaker.HasValue;
+        foreach (var member in record.Members)
+        {
+            if (member == null || string.IsNullOrEmpty(member.Name) || member.HistoryHash?.Length != 44 || !seen.Add(member.Id))
+                throw new InvalidDataException("Invalid or overlapping conversation member.");
+            speaker |= member.Id == record.Speaker;
+            next |= member.Id == record.NextSpeaker;
+        }
+        if (!speaker || !next) throw new InvalidDataException("Invalid conversation speakers.");
     }
 }

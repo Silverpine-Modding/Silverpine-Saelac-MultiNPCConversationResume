@@ -15,7 +15,7 @@ public sealed class Plugin : BaseUnityPlugin
 {
     public const string PluginGuid = "Saelac.Silverpine.MultiNPCConversationResume";
     public const string PluginName = "Multi-NPC Conversation Resume";
-    public const string PluginVersion = "1.0.0";
+    public const string PluginVersion = "1.0.1";
     internal static ManualLogSource Log = null!;
     internal static ConfigEntry<bool> Enabled = null!;
     internal static ConfigEntry<int> ResumeWindowTurns = null!;
@@ -29,7 +29,7 @@ public sealed class Plugin : BaseUnityPlugin
                 new AcceptableValueRange<int>(1, 1440)));
         ModSaveData.Register(PluginGuid, new ModSaveDataDefinition
         {
-            Id = PluginGuid + ".conversations", CurrentVersion = 1,
+            Id = PluginGuid + ".conversations", CurrentVersion = 2, Migrate = ResumeStore.Migrate,
             Capture = ResumeController.CaptureSave, Restore = ResumeController.Store.Restore,
             Reset = ResumeController.Reset
         });
@@ -43,8 +43,9 @@ public sealed class Plugin : BaseUnityPlugin
 internal static class ResumeGroupPatch
 {
     [HarmonyPriority(Priority.Last)]
-    private static bool Prefix(string initialPlayerMessage, NeuralNPC initialSpeaker, List<NeuralNPC> participants)
+    private static bool Prefix(string initialPlayerMessage, NeuralNPC initialSpeaker, List<NeuralNPC> participants, bool __runOriginal)
     {
+        if (!__runOriginal) return true;
         if (ResumeController.TryResume(initialPlayerMessage, initialSpeaker, participants)) return false;
         ResumeController.Forget(participants);
         return true;
@@ -54,15 +55,24 @@ internal static class ResumeGroupPatch
 [HarmonyPatch(typeof(NeuralNPC), "TriggerDialog")]
 internal static class SingleConversationPatch
 {
-    private static void Prefix(NeuralNPC __instance) => ResumeController.Forget(new[] { __instance });
+    [HarmonyPriority(Priority.Last)]
+    private static void Prefix(NeuralNPC __instance, bool __runOriginal)
+    {
+        if (__runOriginal) ResumeController.Forget(__instance);
+    }
 }
 
 [HarmonyPatch(typeof(NeuralNPC), "DisplayMultiDialogText")]
 internal static class DisplayGroupPatch
 {
-    private static void Postfix(NeuralNPC speaker, NeuralNPC nextSpeaker, string text)
+    // Silverpine rewrites the text argument with display markup inside the method.
+    [HarmonyPriority(Priority.Last)]
+    private static void Prefix(string text, out string __state) => __state = text;
+
+    private static void Postfix(NeuralNPC speaker, NeuralNPC nextSpeaker, string __state, bool __runOriginal)
     {
-        try { ResumeController.RememberDisplay(speaker, nextSpeaker, text); }
+        if (!__runOriginal) { ResumeController.ClearDisplay(); return; }
+        try { ResumeController.RememberDisplay(speaker, nextSpeaker, __state); }
         catch (Exception ex) { ResumeController.ClearDisplay(); Plugin.Log.LogWarning("Could not track displayed group turn: " + ex); }
     }
 }
@@ -70,7 +80,7 @@ internal static class DisplayGroupPatch
 [HarmonyPatch(typeof(DialogBox), nameof(DialogBox.StopContinueOnlyMode))]
 internal static class InterruptedGroupPatch
 {
-    private static void Postfix() => ResumeController.Interrupt();
+    private static void Postfix(bool __runOriginal) { if (__runOriginal) ResumeController.Interrupt(); }
 }
 
 // Clear the displayed-turn candidate before any async next-speaker selection or generation.
@@ -83,7 +93,8 @@ internal static class PendingTurnPatch
         yield return AccessTools.Method(typeof(NeuralNPC), "OnMultiInputCallback");
         yield return AccessTools.Method(typeof(NeuralNPC), "GenerateMultiDialog");
     }
-    private static void Prefix() => ResumeController.ClearDisplay();
+    [HarmonyPriority(Priority.Last)]
+    private static void Prefix(bool __runOriginal) { if (__runOriginal) ResumeController.ClearDisplay(); }
 }
 
 [HarmonyPatch(typeof(DialogBox), nameof(DialogBox.EndDialog))]
@@ -94,9 +105,9 @@ internal static class RememberClosedGroupPatch
     private static void Prefix(DialogBox __instance, out ResumeRecord? __state) =>
         __state = ResumeController.CaptureClosing(__instance);
 
-    private static void Postfix(DialogBox __instance, ResumeRecord? __state)
+    private static void Postfix(DialogBox __instance, ResumeRecord? __state, bool __runOriginal)
     {
-        if (!__instance.isOpen && __state != null)
+        if (__runOriginal && !__instance.isOpen && __state != null)
             try { ResumeController.Store.Remember(__state); }
             catch (Exception ex) { Plugin.Log.LogWarning("Could not store closed group: " + ex); }
     }
@@ -105,5 +116,5 @@ internal static class RememberClosedGroupPatch
 [HarmonyPatch(typeof(DialogBox), nameof(DialogBox.CloseBox))]
 internal static class ClosedBoxPatch
 {
-    private static void Postfix() => ResumeController.ClearDisplay();
+    private static void Postfix(bool __runOriginal) { if (__runOriginal) ResumeController.ClearDisplay(); }
 }
